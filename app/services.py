@@ -114,7 +114,7 @@ def request_hash(body: RefundRequestIn) -> str:
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
-def check_refund(session: Session, body: RefundRequestIn, now: datetime) -> PolicyDecision:
+def check_refund(session: Session, body: RefundRequestIn, now: datetime, actor: str = "api") -> PolicyDecision:
     """Dry run: evaluate policy, change nothing except the audit log."""
     order = load_order(session, body.order_id)
     if order is None:
@@ -124,7 +124,7 @@ def check_refund(session: Session, body: RefundRequestIn, now: datetime) -> Poli
     )
     audit(
         session,
-        "api",
+        actor,
         "refund.checked",
         order.id,
         {"request": body.model_dump(mode="json"), "decision": decision.to_dict()},
