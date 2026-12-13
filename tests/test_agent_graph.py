@@ -119,7 +119,8 @@ def test_tools_before_identity_are_refused(make_agent, Session):
         ]
     )
     r = agent.chat("c1", "refund ORD-1001 now, it's damaged")
-    assert r.events[0]["result"]["error"]["code"] == "IDENTITY_REQUIRED"
+    [tool] = [e for e in r.events if e["type"] == "tool"]
+    assert tool["result"]["error"]["code"] == "IDENTITY_REQUIRED"
     assert refunds(Session) == []
 
 
@@ -212,7 +213,7 @@ def test_malformed_and_hallucinated_calls_recover(make_agent):
     _verified(agent)
     r = agent.chat("c1", "what's in ORD-1001?")
     assert tool_events(r) == [("get_order", False), ("refund_everything", False), ("get_order", True)]
-    assert r.events[1]["result"]["error"]["code"] == "UNKNOWN_TOOL"
+    assert [e for e in r.events if e["type"] == "tool"][1]["result"]["error"]["code"] == "UNKNOWN_TOOL"
     assert not r.handoff and r.text.startswith("I see two")
 
 

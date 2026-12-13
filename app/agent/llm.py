@@ -69,11 +69,50 @@ def broken_call(name: str, raw_args: str) -> AIMessage:
     )
 
 
-def make_ollama_llm(model: str, base_url: str, temperature: float = 0.0, num_ctx: int = 8192) -> ChatModel:
+def make_ollama_llm(
+    model: str,
+    base_url: str,
+    temperature: float = 0.0,
+    num_ctx: int = 8192,
+    reasoning: bool | None = None,
+) -> ChatModel:
     """Local model via Ollama, with the agent's tools bound. No account or API key."""
     from langchain_ollama import ChatOllama
 
     from app.agent.tools import tool_specs
 
-    llm = ChatOllama(model=model, base_url=base_url, temperature=temperature, num_ctx=num_ctx)
+    llm = ChatOllama(
+        model=model,
+        base_url=base_url,
+        temperature=temperature,
+        num_ctx=num_ctx,
+        reasoning=reasoning,
+        keep_alive="10m",  # keep the model in VRAM between turns
+    )
     return llm.bind_tools(tool_specs())
+
+
+def llm_from_settings() -> ChatModel:
+    from app.config import settings
+
+    return make_ollama_llm(
+        settings.llm_model,
+        settings.ollama_url,
+        settings.llm_temperature,
+        settings.llm_num_ctx,
+        settings.llm_reasoning,
+    )
+
+
+def check_ollama(base_url: str, model: str) -> str | None:
+    """Return None if Ollama is reachable and has `model` pulled, else a fix-it message."""
+    import httpx
+
+    try:
+        tags = httpx.get(f"{base_url.rstrip('/')}/api/tags", timeout=3).json()
+    except Exception:
+        return f"Can't reach Ollama at {base_url}. Start it (open the Ollama app, or run: ollama serve)."
+    names = {m.get("name") for m in tags.get("models", [])} | {m.get("model") for m in tags.get("models", [])}
+    if model not in names and f"{model}:latest" not in names:
+        return f"Model {model!r} is not pulled. Run: ollama pull {model}"
+    return None

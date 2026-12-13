@@ -2,7 +2,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from app.models import utcnow
-from app.routers import orders, refunds
+from app.routers import chat, orders, refunds
 from app.services import Conflict, NotFound
 
 # Schema creation and seeding are NOT done here. With several workers, each one
@@ -13,8 +13,10 @@ from app.services import Conflict, NotFound
 def create_app() -> FastAPI:
     app = FastAPI(title="RefundGuard", version="0.1.0")
     app.state.clock = utcnow
+    app.state.agent = None  # built lazily by routers.chat.get_agent
     app.include_router(orders.router)
     app.include_router(refunds.router)
+    app.include_router(chat.router)
 
     @app.exception_handler(NotFound)
     async def not_found(_: Request, exc: NotFound):

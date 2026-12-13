@@ -7,3 +7,6 @@ venv/
 .ruff_cache/
 *.egg-info/
 *.db
+
+# Agent conversation traces (local; Phase 4 evals read them)
+traces/

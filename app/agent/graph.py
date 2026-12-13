@@ -20,6 +20,7 @@ turns per conversation. Hitting any of them hands off to a human.
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -108,6 +109,7 @@ def build_graph(llm: ChatModel, tools: AgentTools, config: AgentConfig, clock: C
         if state["steps"] >= config.max_steps_per_turn:
             return {"handoff_reason": "step_cap"}
         system = SystemMessage(SYSTEM_PROMPT.format(today=clock().date().isoformat()))
+        started = time.perf_counter()
         try:
             reply = llm.invoke([system, *state["messages"]])
         except Exception as e:  # model server down, bad response, etc.
@@ -115,7 +117,15 @@ def build_graph(llm: ChatModel, tools: AgentTools, config: AgentConfig, clock: C
                 "handoff_reason": "llm_error",
                 "events": state["events"] + [{"type": "llm_error", "error": f"{type(e).__name__}: {e}"}],
             }
-        return {"messages": [reply], "steps": state["steps"] + 1}
+        event = {
+            "type": "llm_call",
+            "step": state["steps"] + 1,
+            "latency_ms": round((time.perf_counter() - started) * 1000, 1),
+            "usage": dict(reply.usage_metadata) if getattr(reply, "usage_metadata", None) else None,
+            "tool_calls": [tc["name"] for tc in reply.tool_calls],
+            "invalid_tool_calls": len(reply.invalid_tool_calls or []),
+        }
+        return {"messages": [reply], "steps": state["steps"] + 1, "events": state["events"] + [event]}
 
     def tools_node(state: GraphState) -> dict:
         last: AIMessage = state["messages"][-1]
