@@ -201,7 +201,6 @@ class AgentTools:
                 return ORDER_NOT_FOUND(args.order_id)
             rq = refunded_qty(order)
             refunded = sum(r.amount_cents for r in order.refunds if r.status in ACTIVE_STATUSES)
-            state.order_amounts_cents.extend([order.total_cents, refunded, *(i.unit_price_cents for i in order.items)])
             return ok(
                 order_id=order.id,
                 status=order.status.value,
@@ -273,6 +272,7 @@ class AgentTools:
     def _explain(state: ConversationState, d: dict) -> dict:
         """Policy decision in a form the model can relay, with money pre-formatted."""
         b = d["breakdown"]
+        state.last_outcome, state.last_amount_cents = d["outcome"], d["amount_cents"]
         for cents in (d["amount_cents"], b["merch_cents"], b["tax_cents"], b["shipping_cents"], b["fee_cents"]):
             if cents:
                 state.policy_amounts_cents.append(cents)

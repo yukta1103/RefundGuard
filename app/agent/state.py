@@ -24,9 +24,9 @@ class ConversationState(BaseModel):
     # The agent may only state amounts that appear here (enforced in the graph).
     policy_amounts_cents: list[int] = Field(default_factory=list)
 
-    # Order facts the customer can be told (totals, unit prices), but which are
-    # never refund amounts.
-    order_amounts_cents: list[int] = Field(default_factory=list)
+    # The most recent policy decision, used for safe fallback replies.
+    last_outcome: str | None = None
+    last_amount_cents: int | None = None
 
     # Refunds created by this conversation (ids), for traces and handoff context.
     refund_ids: list[int] = Field(default_factory=list)

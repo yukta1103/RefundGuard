@@ -11,6 +11,10 @@ dependencies = [
     "pydantic>=2.7",
     "pydantic-settings>=2.3",
     "httpx>=0.27",
+    # Agent: LangGraph for the loop, Ollama for a local model. No API keys.
+    "langgraph>=1.0",
+    "langchain-core>=1.0",
+    "langchain-ollama>=1.0",
 ]
 
 [project.optional-dependencies]

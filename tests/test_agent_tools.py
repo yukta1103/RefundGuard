@@ -129,12 +129,11 @@ def test_no_tool_schema_exposes_identity_or_keys():
 # ---------- orders and refunds ----------
 
 
-def test_get_order_returns_items_and_records_order_amounts(tools, maya):
+def test_get_order_returns_items(tools, maya):
     r = tools.call(maya, "get_order", {"order_id": "ord-1001"})  # case-insensitive
     assert r["ok"] and r["order_id"] == "ORD-1001" and r["status"] == "delivered"
     assert r["items"][0]["name"] == "Black Tee (M)" and r["items"][0]["refundable_quantity"] == 2
     assert r["total"] == "$32.99"
-    assert 3_299 in maya.order_amounts_cents
 
 
 def test_check_refund_is_a_dry_run_and_records_policy_amount(tools, maya, Session):
