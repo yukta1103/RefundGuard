@@ -1,0 +1,33 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: refundguard
+      POSTGRES_PASSWORD: refundguard
+      POSTGRES_DB: refundguard
+    ports: ["5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U refundguard"]
+      interval: 2s
+      retries: 20
+    volumes: [pgdata:/var/lib/postgresql/data]
+
+  # One-shot: create tables and seed demo data, then exit.
+  init:
+    build: .
+    command: ["python", "-m", "app.seed"]
+    environment:
+      RG_DATABASE_URL: postgresql+psycopg://refundguard:refundguard@db:5432/refundguard
+    depends_on:
+      db: { condition: service_healthy }
+
+  api:
+    build: .
+    environment:
+      RG_DATABASE_URL: postgresql+psycopg://refundguard:refundguard@db:5432/refundguard
+    ports: ["8000:8000"]
+    depends_on:
+      init: { condition: service_completed_successfully }
+
+volumes:
+  pgdata:

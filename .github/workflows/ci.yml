@@ -1,0 +1,43 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -e ".[dev]"
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: pytest -q
+
+  # Real Postgres + 4 workers: proves no double refunds under concurrency.
+  concurrency:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: refundguard
+          POSTGRES_PASSWORD: refundguard
+          POSTGRES_DB: refundguard
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U refundguard" --health-interval 2s --health-retries 20
+    env:
+      RG_DATABASE_URL: postgresql+psycopg://refundguard:refundguard@localhost:5432/refundguard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -e .
+      - run: python -m app.seed
+      - run: |
+          uvicorn app.main:app --port 8000 --workers 4 &
+          for i in $(seq 1 30); do curl -sf localhost:8000/health && break; sleep 1; done
+          python scripts/race_test.py http://127.0.0.1:8000 50
