@@ -14,7 +14,7 @@ Implementation sketch:
             r = stripe.Refund.create(
                 payment_intent=charge_id,          # Order.payment_ref holds the PaymentIntent id
                 amount=amount_cents,               # Stripe also uses integer minor units
-                metadata=metadata or {},
+                metadata={**(metadata or {}), "idempotency_key": idempotency_key},
                 idempotency_key=idempotency_key,   # Stripe enforces this for 24 hours
                 api_key=self.api_key,
             )
@@ -62,4 +62,9 @@ class StripeProvider(PaymentProvider):
         idempotency_key: str,
         metadata: dict | None = None,
     ) -> ProviderRefundResult:
+        raise NotImplementedError("StripeProvider is a stub. See the module docstring.")
+
+    def find_refund(self, idempotency_key: str) -> ProviderRefundResult | None:
+        # Sketch: stripe.Refund.list(payment_intent=...) and match metadata["idempotency_key"],
+        # which refund() should set. Map errors as in refund().
         raise NotImplementedError("StripeProvider is a stub. See the module docstring.")

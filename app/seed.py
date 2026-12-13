@@ -146,14 +146,32 @@ def seed(session: Session, now: datetime | None = None) -> None:
             items=[_item("GLASS-6", "Wine Glass", "home", 6, 1499)],
         ),
     ]
+    for o in orders:
+        o.payment_ref = f"ch_sim_{o.id}"  # the charge the refund goes back to
     session.add_all(orders)
     session.commit()
 
 
+def register_sim_charges(session: Session, provider) -> int:
+    """Create the matching charges in the simulated provider (idempotent).
+
+    With a real provider the charges already exist from checkout.
+    """
+    n = 0
+    for order in session.scalars(select(Order).where(Order.payment_ref.is_not(None))):
+        provider.create_charge(order.total_cents, order.currency, charge_id=order.payment_ref)
+        n += 1
+    return n
+
+
 if __name__ == "__main__":
     from app.db import Base, SessionLocal, engine
+    from app.payments import SimulatedProvider, get_provider
 
     Base.metadata.create_all(engine)
     with SessionLocal() as s:
         seed(s)
+        provider = get_provider()
+        if isinstance(provider, SimulatedProvider):
+            register_sim_charges(s, provider)
     print("seeded")

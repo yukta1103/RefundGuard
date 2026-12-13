@@ -71,3 +71,13 @@ class PaymentProvider(ABC):
         key and the same parameters returns the original result and moves no
         money. The same key with different parameters must raise ProviderDeclined.
         """
+
+    @abstractmethod
+    def find_refund(self, idempotency_key: str) -> ProviderRefundResult | None:
+        """Look up a refund by the idempotency key it was created with.
+
+        Used for reconciliation: after retries run out on timeouts, the executor
+        must know whether money actually moved before it marks a refund failed.
+        Returns None only if the provider is sure no such refund exists.
+        May raise ProviderTimeout / ProviderUnavailable.
+        """

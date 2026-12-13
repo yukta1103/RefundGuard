@@ -206,6 +206,11 @@ class SimulatedProvider(PaymentProvider):
             raise ProviderTimeout("simulated timeout after processing", code="timeout")
         return result
 
+    def find_refund(self, idempotency_key: str) -> ProviderRefundResult | None:
+        with self._sessions() as s:
+            row = s.scalars(select(SimRefund).where(SimRefund.idempotency_key == idempotency_key)).first()
+            return self._result(row, replayed=True) if row else None
+
     def _process(
         self, charge_id: str, amount_cents: int, currency: str, idempotency_key: str, inject_decline: bool
     ) -> ProviderRefundResult:

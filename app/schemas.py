@@ -69,6 +69,10 @@ class RefundOut(BaseModel):
     reason_codes: list[str]
     decided_by: str | None
     created_at: datetime
+    provider_refund_id: str | None = None
+    attempts: int = 0
+    last_error: str | None = None
+    executed_at: datetime | None = None
 
 
 class RefundCreateOut(BaseModel):

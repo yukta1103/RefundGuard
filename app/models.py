@@ -104,6 +104,10 @@ class Refund(Base):
     policy_version: Mapped[str] = mapped_column(String(16))
     reason_codes: Mapped[list] = mapped_column(JSON, default=list)
     provider_refund_id: Mapped[str | None] = mapped_column(String(64))
+    # Payment execution bookkeeping (see app/payments/executor.py)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    last_error: Mapped[str | None] = mapped_column(String(255))
+    executed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     decided_by: Mapped[str | None] = mapped_column(String(64))  # "policy" or reviewer id
 

@@ -32,6 +32,10 @@ def refund_out(r: Refund) -> RefundOut:
         reason_codes=list(r.reason_codes or []),
         decided_by=r.decided_by,
         created_at=r.created_at,
+        provider_refund_id=r.provider_refund_id,
+        attempts=r.attempts or 0,
+        last_error=r.last_error,
+        executed_at=r.executed_at,
     )
 
 
