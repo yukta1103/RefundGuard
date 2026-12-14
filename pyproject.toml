@@ -22,6 +22,9 @@ dev = ["pytest>=8", "ruff>=0.5"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "ollama: live smoke tests against a local Ollama model; skipped unless RG_LIVE_OLLAMA=1",
+]
 
 [tool.ruff]
 line-length = 120
