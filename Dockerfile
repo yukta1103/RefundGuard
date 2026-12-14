@@ -5,7 +5,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 
 COPY pyproject.toml ./
 RUN pip install --no-cache-dir "fastapi>=0.115" "uvicorn[standard]>=0.30" "sqlalchemy>=2.0" \
-    "psycopg[binary]>=3.1" "pydantic>=2.7" "pydantic-settings>=2.3" "httpx>=0.27"
+    "psycopg[binary]>=3.1" "pydantic>=2.7" "pydantic-settings>=2.3" "httpx>=0.27" \
+    "langgraph>=1.0" "langchain-core>=1.0" "langchain-ollama>=1.0"
 
 COPY app ./app
 COPY scripts ./scripts
