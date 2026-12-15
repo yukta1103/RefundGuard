@@ -70,7 +70,9 @@ def test_chat_starts_and_continues_a_conversation(chat_client, tmp_path):
     assert first["handoff"] is False and first["refund_ids"] == []
 
     second = client.post("/chat", json={"conversation_id": cid, "message": "maya@example.com, yes submit it"}).json()
-    assert second["reply"] == "Done: $27.00 is on its way back to you."
+    assert second["status_line"] == "Refund status for ORD-1001: approved. Amount: $27.00."
+    assert second["reply"] == "Done: $27.00 is on its way back to you.\n\n" + second["status_line"]
+    assert first["status_line"] is None  # no policy call, no status line
     assert len(second["refund_ids"]) == 1
 
     refund = client.get(f"/refunds/{second['refund_ids'][0]}").json()

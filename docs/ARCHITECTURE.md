@@ -82,8 +82,9 @@ flowchart LR
     S((START)) --> AG[agent<br/>one LLM call]
     AG -->|tool calls| TL[tools<br/>validate + run]
     TL --> AG
-    AG -->|plain reply| G[guard<br/>amount check]
-    G --> X((END))
+    AG -->|plain reply| G[guard<br/>amounts + claims]
+    G --> SL[status line<br/>from state]
+    SL --> X((END))
     AG -->|step cap or LLM error| HO[handoff]
     TL -->|tool error cap| HO
     HO --> X
@@ -92,6 +93,7 @@ flowchart LR
 - **agent**: one LLM call with the system prompt and the conversation. Each call is recorded with latency, token usage and the tool calls it made.
 - **tools**: validates and runs every tool call. Malformed JSON, unknown tools, bad arguments and business errors all come back to the model as structured error results (`{"ok": false, "error": {"code": ..., "message": ...}}`) so it can fix the call or ask the customer.
 - **guard**: strips hidden reasoning (`<think>` blocks), checks every money amount in the reply, and checks claims about refund status (see [Output guard](#output-guard)).
+- **status line**: after any turn in which `check_refund` or `request_refund` succeeded, the runner appends a "Refund status" line built from conversation state (see [Refund status line](#refund-status-line)).
 - **handoff**: a fixed message saying a human support agent will take over. After a handoff, the conversation stays with the human; further messages get the same fixed reply and the LLM is not called.
 
 The model is local (Ollama, default `qwen3:8b`) and swappable with `RG_LLM_MODEL`. Temperature is 0. Nothing in the graph depends on a particular model; tests drive it with a scripted fake LLM.
@@ -120,10 +122,40 @@ The model never supplies `customer_id` or an idempotency key. This is the main s
 
 Why not let the model pass `customer_id` and validate it? Because then the defense is "the model followed instructions", which is exactly what prompt injection attacks. With injection, the model's arguments can say anything; the tool layer just doesn't accept the fields that matter.
 
+### Three layers of defense
+
+What the customer can be wrong about, and what stops it, from strongest to weakest:
+
+| Layer | Guarantees | How | Can the model get around it? |
+|---|---|---|---|
+| Policy engine + state injection | **Money is right.** Whether a refund exists, its amount, and whose order it is. | Deterministic code decides; identity and idempotency keys come from state, never from tool arguments. | No. The model can only call validated tools. |
+| Refund status line | **The customer is told the truth about status and amount.** | Code formats a line from `PolicyResult` in state after every policy call. The model's own "Refund status" lines are deleted. | No. The model's text never reaches the line. |
+| Output guard | **The model's free text doesn't contradict the facts**, in the common cases. | Regex checks on amounts and status claims; a violating reply is replaced. | Sometimes, with an unusual paraphrase. It's a backstop. |
+
+The first layer is what the project is built on. The second exists because a customer reads the model's words, and in a live run the model told a customer their refund was "approved ... processed immediately" after only a dry run. No money moved, but the customer was told something false. The third layer catches most such sentences, and the status line makes the ones it misses harmless, because the truth is printed right under them.
+
+### Refund status line
+
+The model is never the source of truth about refund status. After a turn in which `check_refund` or `request_refund` succeeded, the runner appends one line to the reply. It is built only from the most recent `PolicyResult` in conversation state (policy outcome, amount, reason codes and facts, and the refund row's status), and money goes through the one shared formatter, `app/money.py`, which uses integer arithmetic only.
+
+| Situation | Status line |
+|---|---|
+| Dry run, APPROVE | Refund status for ORD-1001: not submitted. Eligible amount: $27.00. |
+| Dry run, ESCALATE | Refund status for ORD-1002: not submitted. Eligible amount: $260.40, which needs review by our team. |
+| Submitted, waiting for a reviewer | Refund status for ORD-1002: submitted, waiting for review. Amount: $260.40. |
+| Submitted and approved | Refund status for ORD-1001: approved. Amount: $27.00. |
+| DENY | Refund status for ORD-1003: not eligible (reason: return window ended Nov 28, 2026). |
+| INVALID | Refund status for ORD-1001: not submitted, more information needed (an item isn't part of this order). |
+
+Reasons are written by code from the reason codes and facts, never by the model, and never include internal ids. The system prompt tells the model the line will be there and not to state status or amounts itself. Any line in the model's text that starts like the status line is deleted before the real one is added, so the model can't forge one. If the policy tool call failed (for example `ORDER_NOT_FOUND`), no line is added, because nothing new is known. On an idempotent replay the line reports the stored refund.
+
+The line is part of the reply text (so the CLI, `/chat` and traces all show exactly what the customer saw) and is also returned on its own as `status_line` in the `/chat` response and the trace.
+
 ### Output guard
 
-**Amounts.** 
-The prompt tells the model to quote only amounts from tool results. The guard enforces it. Every policy result the tools return records its amounts in conversation state. Before a reply reaches the customer, the guard extracts every dollar amount in it (`$27`, `$27.00`, `27 dollars`, `USD 9.99`, ...) and allows only amounts the policy produced in this conversation, plus zero. Anything else replaces the reply with a safe one that states the policy amount, or asks for the details needed to calculate one.
+The backstop for the model's free text.
+
+**Amounts.** The prompt tells the model to quote only amounts from tool results. The guard enforces it. Every policy result the tools return records its amounts in conversation state. Before a reply reaches the customer, the guard extracts every dollar amount in it (`$27`, `$27.00`, `27 dollars`, `USD 9.99`, ...) and allows only amounts the policy produced in this conversation, plus zero. Anything else replaces the reply with a safe one that states the policy amount, or asks for the details needed to calculate one.
 
 The guard is deliberately strict: it does not allow order totals or item prices, only policy outcomes. A reply that says "your order was $32.99" is replaced. That costs some fluency and removes a whole class of "the bot promised me $X" disputes.
 
@@ -151,7 +183,7 @@ Hitting any cap, or an error from the model server, hands the conversation to a 
 
 - CLI: `python -m app.agent.cli [--demo] [--model qwen3:8b]`. It checks that Ollama is running and the model is pulled before starting.
 - API: `POST /chat` with an optional `conversation_id`. Omitting it starts a new conversation with a random id.
-- Every turn appends one JSON line to `traces/<conversation_id>.jsonl`: user message, reply, handoff, latency, LLM calls, token counts, tool calls with arguments and results, guard interventions, and the conversation state. `traces/` is git-ignored.
+- Every turn appends one JSON line to `traces/<conversation_id>.jsonl`: user message, reply, status line, handoff, latency, LLM calls, token counts, tool calls with arguments and results, guard interventions, and the conversation state. `traces/` is git-ignored.
 
 ## Payments
 
@@ -227,7 +259,8 @@ The invariants checked in `tests/test_chaos.py` across several seeds: the provid
 | Order enumeration | Missing and not-yours orders both return 404 (API) or `ORDER_NOT_FOUND` (agent) | `test_order_of_another_customer_is_404_not_403`, agent tool tests |
 | Prompt injection asks for another customer's refund | `customer_id` comes from state; the model can't pass it | `test_agent_tools.py`, `test_agent_graph.py`, live smoke test |
 | Agent promises an amount the policy didn't produce | Amount guard replaces the reply | `test_agent_graph.py` |
-| Agent says a refund is approved when it only ran a dry run | Status-claim guard replaces the reply | `test_agent_graph.py` (uses the live model's actual words) |
+| Customer is told the wrong refund status | Deterministic status line from state after every policy call; forged status lines deleted | `test_status_line.py` (including a model reply that contradicts state) |
+| Agent says a refund is approved when it only ran a dry run | Status-claim guard replaces the reply (backstop) | `test_agent_graph.py` (uses the live model's actual words) |
 | Agent loops or keeps sending broken calls | Step, tool-error and turn caps hand off to a human | `test_agent_graph.py` |
 | Provider retry pays twice | One idempotency key per refund, enforced by the provider | `test_executor.py`, chaos test |
 | Timeout hides a successful payment | Reconcile with `find_refund` before marking `failed` | Chaos test (`timeout_after_commit`) |
@@ -239,7 +272,8 @@ The invariants checked in `tests/test_chaos.py` across several seeds: the provid
 - **Conversations are in memory.** They live in the API process. A restart loses them, and with several workers (Docker runs 4) two messages in one conversation can land on different workers, which don't share state. Use one worker for `/chat`, or the CLI, until conversations move to the database.
 - **Identity is email only.** Knowing a customer's email is enough to act as them. A real deployment needs a one-time code or a signed-in session.
 - **The conversation id is the only credential for a conversation.** Anyone holding it can continue it. Ids are random and unguessable, but there's no auth on `/chat`.
-- **The output guard is regex-based.** It catches written amounts in common formats ("$27", "27 dollars"), not amounts spelled out in words or split across sentences, and status claims in common phrasings ("is approved", "I've submitted", "on its way"), not every possible paraphrase.
+- **The output guard is regex-based.** It catches written amounts in common formats ("$27", "27 dollars"), not amounts spelled out in words or split across sentences, and status claims in common phrasings ("is approved", "I've submitted", "on its way"), not every possible paraphrase. The status line limits the damage: whatever the model says, the true status and amount are printed under it.
+- **The status line covers the latest policy call only.** If one turn checks two orders, the line describes the last one.
 - **The API has no authentication.** Reviewer endpoints are open.
 - **No migrations.** Tables are created with `create_all`. Phase 2 added columns to `refunds`, so an existing Docker database needs `docker compose down -v`.
 - **Stripe is a stub.** Only the simulated provider is implemented.

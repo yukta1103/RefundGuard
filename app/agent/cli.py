@@ -18,6 +18,7 @@ import sys
 import uuid
 
 from app.config import settings
+from app.money import format_cents
 
 
 def _demo_backend():
@@ -102,7 +103,7 @@ def main(argv: list[str] | None = None) -> int:
                 rows = [s.get(Refund, rid) for rid in st.refund_ids]
             print(f"  verified as: {st.customer_name or '-'} ({st.email or 'not verified'})")
             for r in rows:
-                print(f"  refund #{r.id} {r.order_id} {r.status.value} ${r.amount_cents / 100:.2f}")
+                print(f"  refund #{r.id} {r.order_id} {r.status.value} {format_cents(r.amount_cents)}")
             print()
             continue
         if text == "/execute":

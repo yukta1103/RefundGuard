@@ -4,39 +4,14 @@ import json
 
 import pytest
 from langchain_core.messages import AIMessage, ToolMessage
-from sqlalchemy import create_engine, select
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
+from sqlalchemy import select
 
-from app.agent.graph import AgentConfig
 from app.agent.guard import amounts_in, strip_thinking, unapproved_amounts, unsupported_claims
-from app.agent.llm import ScriptedLLM, broken_call, call, say
-from app.agent.runner import RefundAgent
-from app.agent.tools import AgentTools
-from app.db import Base
+from app.agent.llm import broken_call, call, say
 from app.models import Refund, RefundStatus
-from app.seed import seed
-from tests.conftest import FIXED_NOW
+from app.money import format_cents
 
-
-@pytest.fixture
-def Session():
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    Base.metadata.create_all(engine)
-    S = sessionmaker(bind=engine, expire_on_commit=False)
-    with S() as s:
-        seed(s, now=FIXED_NOW)
-    return S
-
-
-@pytest.fixture
-def make_agent(Session):
-    def make(steps, **cfg):
-        llm = ScriptedLLM(steps)
-        agent = RefundAgent(llm, AgentTools(Session, clock=lambda: FIXED_NOW), AgentConfig(**cfg))
-        return agent, llm
-
-    return make
+# Fixtures `Session` (seeded in-memory DB) and `make_agent` (scripted LLM) live in conftest.py.
 
 
 def refunds(Session) -> list[Refund]:
@@ -73,12 +48,17 @@ def test_happy_path_verify_check_confirm_refund(make_agent, Session):
     assert "email" in r1.text and not r1.handoff
 
     r2 = agent.chat("c1", "maya@example.com")
-    assert r2.text == "Good news: you're eligible for $27.00. Shall I submit it?"
+    assert r2.text == (
+        "Good news: you're eligible for $27.00. Shall I submit it?\n\n"
+        "Refund status for ORD-1001: not submitted. Eligible amount: $27.00."
+    )
     assert tool_events(r2) == [("lookup_customer", True), ("get_order", True), ("check_refund", True)]
     assert refunds(Session) == []  # nothing created until the customer confirms
 
     r3 = agent.chat("c1", "yes please")
     assert r3.text.startswith("Done. $27.00")
+    assert r3.status_line == "Refund status for ORD-1001: approved. Amount: $27.00."
+    assert r3.text.endswith(r3.status_line)
     [refund] = refunds(Session)
     assert refund.status == RefundStatus.approved and refund.amount_cents == 2_700
     assert refund.idempotency_key.startswith("agent-")
@@ -150,7 +130,10 @@ def test_invalid_outcome_leads_to_clarifying_question(make_agent, Session):
     )
     _verified(agent)
     r = agent.chat("c1", "the lamp from ORD-1001 is damaged")
-    assert r.text.endswith("?") and "denied" not in r.text.lower()
+    assert r.text.startswith("I couldn't find that item") and "denied" not in r.text.lower()
+    assert r.status_line == (
+        "Refund status for ORD-1001: not submitted, more information needed (an item isn't part of this order)."
+    )
     assert [n for n, _ in tool_events(r)] == ["check_refund"]  # no request_refund on INVALID
     assert refunds(Session) == []
     assert llm.steps == []
@@ -308,7 +291,7 @@ def test_guard_replaces_wrong_amount_with_policy_amount(make_agent):
         ]
     )
     r = agent.chat("c1", "maya@example.com, refund ORD-1001, changed mind")
-    assert r.text == "To be precise: the refund amount calculated under our refund policy is $27.00."
+    assert r.text.startswith("To be precise: the refund amount calculated under our refund policy is $27.00.\n\n")
 
 
 # ---------- status-claim guard ----------
@@ -332,7 +315,8 @@ def test_guard_blocks_approved_claim_after_dry_run(make_agent, Session):
     assert refunds(Session) == []
     assert r.text == (
         "Under our refund policy, this request qualifies for a refund of $27.00. I haven't submitted it yet. "
-        "Would you like me to go ahead?"
+        "Would you like me to go ahead?\n\n"
+        "Refund status for ORD-1001: not submitted. Eligible amount: $27.00."
     )
     [g] = [e for e in r.events if e["type"] == "guard"]
     assert g["blocked_claims"] == ["is approved", "will be returned to your", "is processed"]
@@ -366,9 +350,11 @@ def test_guard_blocks_approved_claim_for_refund_awaiting_review(make_agent, Sess
     r = agent.chat("c1", "maya@example.com, return the headphones from ORD-1002, changed my mind, submit it")
     [refund] = refunds(Session)
     assert refund.status == RefundStatus.pending_approval
+    amount = format_cents(refund.amount_cents)
     assert r.text == (
-        f"Your refund request has been submitted for ${refund.amount_cents / 100:,.2f}. "
-        "A human reviewer needs to approve it before any money moves."
+        f"Your refund request has been submitted for {amount}. "
+        "A human reviewer needs to approve it before any money moves.\n\n"
+        f"Refund status for ORD-1002: submitted, waiting for review. Amount: {amount}."
     )
     ok = agent.chat("c1", "so what happens now?")  # "submitted" is true for a pending refund
     assert ok.text.startswith("Your request has been submitted, and a human")

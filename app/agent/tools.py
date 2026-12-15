@@ -30,8 +30,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.agent.state import ConversationState
-from app.models import Customer, Order
+from app.agent.state import ConversationState, PolicyResult
+from app.models import Customer, Order, Refund, RefundStatus
+from app.money import format_cents
 from app.policy import Reason
 from app.schemas import RefundRequestIn
 from app.services import ACTIVE_STATUSES, check_refund, create_refund, load_order, refunded_qty
@@ -39,8 +40,7 @@ from app.services import ACTIVE_STATUSES, check_refund, create_refund, load_orde
 ACTOR = "agent"
 
 
-def money(cents: int) -> str:
-    return f"${cents / 100:,.2f}"
+money = format_cents  # the one shared formatter, re-exported for the agent modules
 
 
 # ---------- LLM-facing argument schemas ----------
@@ -238,8 +238,16 @@ class AgentTools:
             if order is None:
                 return ORDER_NOT_FOUND(args.order_id)
             decision = check_refund(s, self._body(state, args, order.id), self.clock(), actor=ACTOR)
-        state.last_refund_status = None  # a dry run records nothing
-        return ok(dry_run=True, **self._explain(state, decision.to_dict()))
+        d = decision.to_dict()
+        state.last_result = PolicyResult(
+            order_id=order.id,
+            outcome=d["outcome"],
+            amount_cents=d["amount_cents"],
+            codes=d["codes"],
+            facts=d["facts"],
+            dry_run=True,  # a dry run records nothing
+        )
+        return ok(dry_run=True, **self._explain(state, d))
 
     def request_refund(self, state: ConversationState, args: RefundArgs) -> dict:
         if not state.verified:
@@ -253,7 +261,7 @@ class AgentTools:
             decision, refund, replayed = create_refund(s, body, key, self.clock(), actor=ACTOR)
             if refund is not None and refund.id not in state.refund_ids:
                 state.refund_ids.append(refund.id)
-            state.last_refund_status = refund.status.value if refund is not None else None
+            state.last_result = self._result(order.id, decision.to_dict() if decision else None, refund)
             out: dict = {"dry_run": False, "already_submitted": replayed}
             if decision is not None:
                 out.update(self._explain(state, decision.to_dict()))
@@ -271,10 +279,35 @@ class AgentTools:
         return ok(**out)
 
     @staticmethod
+    def _result(order_id: str, d: dict | None, refund: Refund | None) -> PolicyResult:
+        """What request_refund recorded. On an idempotent replay there is no new decision: use the stored refund."""
+        if d is None:
+            assert refund is not None
+            outcome = "ESCALATE" if refund.status == RefundStatus.pending_approval else "APPROVE"
+            return PolicyResult(
+                order_id=order_id,
+                outcome=outcome,
+                amount_cents=refund.amount_cents,
+                codes=list(refund.reason_codes or []),
+                dry_run=False,
+                refund_id=refund.id,
+                refund_status=refund.status.value,
+            )
+        return PolicyResult(
+            order_id=order_id,
+            outcome=d["outcome"],
+            amount_cents=d["amount_cents"],
+            codes=d["codes"],
+            facts=d["facts"],
+            dry_run=False,
+            refund_id=refund.id if refund else None,
+            refund_status=refund.status.value if refund else None,
+        )
+
+    @staticmethod
     def _explain(state: ConversationState, d: dict) -> dict:
         """Policy decision in a form the model can relay, with money pre-formatted."""
         b = d["breakdown"]
-        state.last_outcome, state.last_amount_cents = d["outcome"], d["amount_cents"]
         for cents in (d["amount_cents"], b["merch_cents"], b["tax_cents"], b["shipping_cents"], b["fee_cents"]):
             if cents:
                 state.policy_amounts_cents.append(cents)

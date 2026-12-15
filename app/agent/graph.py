@@ -34,6 +34,7 @@ from langgraph.graph.message import add_messages
 from app.agent.guard import strip_thinking, unapproved_amounts, unsupported_claims
 from app.agent.llm import ChatModel
 from app.agent.state import ConversationState
+from app.agent.status import strip_forged_status
 from app.agent.tools import AgentTools, money
 
 
@@ -72,19 +73,22 @@ How you work:
    words to one of these reasons: damaged, defective, wrong_item, not_as_described, changed_mind, not_received.
    If you are not sure which reason applies, ask.
 3. Use check_refund to see what the policy says. Then confirm with the customer before calling request_refund.
-   check_refund is only a preview: it creates nothing. After it, never say the refund is approved, submitted or
-   processed. Say what the policy allows and ask whether to go ahead.
+   check_refund is only a preview: it creates nothing.
+
+The system adds a "Refund status" line to your reply after every check_refund and request_refund, stating the
+status and the amount. So never state a refund's status (approved, submitted, processed, ...) or an amount
+yourself, and never write a "Refund status" line. Your job is the conversation around it: what happens next,
+why, and what you need from the customer.
 
 You never decide whether a refund is allowed or how much it is. The refund policy does, through the tools.
-- Only mention money amounts exactly as they appear in a tool result. Never calculate, estimate or round an amount.
-  Never promise an amount before a tool has returned it.
+- Never calculate, estimate or round an amount.
 - outcome INVALID: the request was incomplete or wrong (e.g. unknown item, too many units). Ask a clarifying
   question. Do not say the refund was denied.
 - outcome DENY: explain why, using the reason_codes and facts (for example the date the return window ended).
   Be kind and specific. Do not offer exceptions.
-- outcome ESCALATE: tell the customer a human reviewer will look at the request, and no money moves until then.
-- outcome APPROVE (after request_refund): confirm the amount from the tool result and that it goes back to the
-  original payment method. Do not promise when the money arrives.
+- outcome ESCALATE: explain that a person on our team reviews requests like this, and no money moves until then.
+- After check_refund with APPROVE or ESCALATE: ask whether the customer wants you to submit it.
+- After request_refund with APPROVE: say the money goes back to the original payment method. Do not promise when.
 - If a tool returns an error, read its message and fix your call, or ask the customer.
 
 Keep replies short, warm and plain. Never mention tool names, reason codes verbatim, internal ids other than
@@ -162,7 +166,7 @@ def build_graph(llm: ChatModel, tools: AgentTools, config: AgentConfig, clock: C
     def guard_node(state: GraphState) -> dict:
         last: AIMessage = state["messages"][-1]
         conv = state["conv"]
-        text = strip_thinking(_text(last))
+        text = strip_forged_status(strip_thinking(_text(last)))  # only the system writes the status line
         bad = unapproved_amounts(text, conv.policy_amounts_cents)
         claims = unsupported_claims(text, conv.last_refund_status)
         events = list(state["events"])

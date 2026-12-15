@@ -24,6 +24,7 @@ class ChatOut(BaseModel):
     handoff: bool
     handoff_reason: str | None
     refund_ids: list[int]
+    status_line: str | None  # deterministic refund status, also included at the end of `reply`
 
 
 def get_agent(request: Request):
@@ -49,4 +50,5 @@ def chat(body: ChatIn, request: Request) -> ChatOut:
         handoff=reply.handoff,
         handoff_reason=reply.handoff_reason,
         refund_ids=agent.conversation(conversation_id).state.refund_ids,
+        status_line=reply.status_line,
     )

@@ -33,6 +33,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.db import Base
 from app.models import AuditLog, Customer, Order, OrderItem, OrderStatus, Refund, RefundStatus
+from app.money import format_cents
 from app.payments.executor import Executor, ExecutorConfig, idempotency_key_for
 from app.payments.simulated import FailureConfig, SimulatedProvider
 from app.schemas import RefundRequestIn
@@ -65,7 +66,7 @@ class ChaosResult:
         return sum(v for k, v in self.attempt_outcomes.items() if k != "succeeded")
 
     def report(self) -> str:
-        d = lambda c: f"${c / 100:,.2f}"  # noqa: E731
+        d = format_cents
         return "\n".join(
             [
                 f"refunds approved by policy : {self.refunds}",

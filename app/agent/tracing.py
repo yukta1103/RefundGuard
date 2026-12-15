@@ -4,7 +4,7 @@ Phase 4 evals replay and score these, so each line is self-contained:
 
     {
       "ts", "conversation_id", "turn", "model",
-      "user": "...", "reply": "...",
+      "user": "...", "reply": "...", "status_line": str | null,
       "handoff": bool, "handoff_reason": str | null,
       "latency_ms": float,                       # whole turn, wall clock
       "llm_calls": int, "llm_latency_ms": float,
@@ -80,6 +80,7 @@ class JsonlTracer:
             "model": self.model,
             "user": user_text,
             "reply": reply.text,
+            "status_line": reply.status_line,
             "handoff": reply.handoff,
             "handoff_reason": reply.handoff_reason,
             "latency_ms": reply.latency_ms,
