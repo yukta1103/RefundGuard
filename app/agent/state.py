@@ -27,6 +27,10 @@ class ConversationState(BaseModel):
     # The most recent policy decision, used for safe fallback replies.
     last_outcome: str | None = None
     last_amount_cents: int | None = None
+    # Status of the refund the most recent policy call recorded. None after a
+    # dry run (check_refund) or when nothing was recorded. The guard uses it to
+    # block "your refund is approved" when no refund exists.
+    last_refund_status: str | None = None
 
     # Refunds created by this conversation (ids), for traces and handoff context.
     refund_ids: list[int] = Field(default_factory=list)

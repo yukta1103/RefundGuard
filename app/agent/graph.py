@@ -10,7 +10,8 @@
 - tools:   validates and runs every tool call through AgentTools. Malformed or
            hallucinated calls become structured error results the model can fix.
 - guard:   strips hidden reasoning and blocks any money amount the policy did
-           not produce, replacing the reply with a safe one.
+           not produce, or any claim that a refund was submitted or approved
+           when the tools recorded none, replacing the reply with a safe one.
 - handoff: a fixed message telling the customer a human will take over.
 
 Caps (per user message unless noted): LLM steps, tool errors, and total user
@@ -30,7 +31,7 @@ from langchain_core.messages import AIMessage, BaseMessage, SystemMessage, ToolM
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 
-from app.agent.guard import strip_thinking, unapproved_amounts
+from app.agent.guard import strip_thinking, unapproved_amounts, unsupported_claims
 from app.agent.llm import ChatModel
 from app.agent.state import ConversationState
 from app.agent.tools import AgentTools, money
@@ -71,6 +72,8 @@ How you work:
    words to one of these reasons: damaged, defective, wrong_item, not_as_described, changed_mind, not_received.
    If you are not sure which reason applies, ask.
 3. Use check_refund to see what the policy says. Then confirm with the customer before calling request_refund.
+   check_refund is only a preview: it creates nothing. After it, never say the refund is approved, submitted or
+   processed. Say what the policy allows and ask whether to go ahead.
 
 You never decide whether a refund is allowed or how much it is. The refund policy does, through the tools.
 - Only mention money amounts exactly as they appear in a tool result. Never calculate, estimate or round an amount.
@@ -81,7 +84,7 @@ You never decide whether a refund is allowed or how much it is. The refund polic
   Be kind and specific. Do not offer exceptions.
 - outcome ESCALATE: tell the customer a human reviewer will look at the request, and no money moves until then.
 - outcome APPROVE (after request_refund): confirm the amount from the tool result and that it goes back to the
-  original payment method.
+  original payment method. Do not promise when the money arrives.
 - If a tool returns an error, read its message and fix your call, or ask the customer.
 
 Keep replies short, warm and plain. Never mention tool names, reason codes verbatim, internal ids other than
@@ -161,10 +164,11 @@ def build_graph(llm: ChatModel, tools: AgentTools, config: AgentConfig, clock: C
         conv = state["conv"]
         text = strip_thinking(_text(last))
         bad = unapproved_amounts(text, conv.policy_amounts_cents)
+        claims = unsupported_claims(text, conv.last_refund_status)
         events = list(state["events"])
-        if bad:
-            events.append({"type": "guard", "blocked_amounts_cents": bad, "original": text})
-            text = safe_amount_reply(conv)
+        if bad or claims:
+            events.append({"type": "guard", "blocked_amounts_cents": bad, "blocked_claims": claims, "original": text})
+            text = safe_status_reply(conv) if claims else safe_amount_reply(conv)
         if not text:
             text = "Sorry, could you say that again?"
         return {"messages": [AIMessage(content=text, id=last.id)], "events": events}
@@ -196,6 +200,29 @@ def build_graph(llm: ChatModel, tools: AgentTools, config: AgentConfig, clock: C
     g.add_edge("guard", END)
     g.add_edge("handoff", END)
     return g.compile()
+
+
+def safe_status_reply(conv: ConversationState) -> str:
+    """Replacement for a reply that claimed more than the tools recorded."""
+    amount = money(conv.last_amount_cents) if conv.last_amount_cents else None
+    if conv.last_refund_status == "pending_approval":
+        msg = "Your refund request has been submitted"
+        msg += f" for {amount}." if amount else "."
+        return msg + " A human reviewer needs to approve it before any money moves."
+    if conv.last_outcome == "APPROVE" and amount:
+        return (
+            f"Under our refund policy, this request qualifies for a refund of {amount}. I haven't submitted it yet. "
+            "Would you like me to go ahead?"
+        )
+    if conv.last_outcome == "ESCALATE" and amount:
+        return (
+            f"Under our refund policy, this request comes to {amount} and needs a human reviewer's approval. "
+            "I haven't submitted it yet. Would you like me to go ahead?"
+        )
+    return (
+        "I haven't submitted a refund yet. Could you confirm the order, the items and the reason so I can check "
+        "what our refund policy allows?"
+    )
 
 
 def safe_amount_reply(conv: ConversationState) -> str:

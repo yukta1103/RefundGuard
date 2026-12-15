@@ -28,7 +28,7 @@ flowchart LR
 | `app/policy/` | done | Eligibility, amounts, escalation. Pure functions. |
 | `app/services.py` | done | Loads state, calls policy, enforces idempotency and locking, writes audit log |
 | `app/routers/` | done | HTTP API, including `POST /chat` |
-| `app/agent/` | done | LangGraph agent, tool layer, amount guard, caps and handoff, CLI, JSONL traces |
+| `app/agent/` | done | LangGraph agent, tool layer, output guard, caps and handoff, CLI, JSONL traces |
 | `app/payments/` | done | `PaymentProvider` interface, `SimulatedProvider`, Stripe stub, executor, chaos harness |
 | Review UI | Phase 3 | Queue of `pending_approval` refunds |
 | Eval harness | Phase 4 | Labeled tickets + adversarial set; accuracy, false-refund dollars, injection success rate |
@@ -91,7 +91,7 @@ flowchart LR
 
 - **agent**: one LLM call with the system prompt and the conversation. Each call is recorded with latency, token usage and the tool calls it made.
 - **tools**: validates and runs every tool call. Malformed JSON, unknown tools, bad arguments and business errors all come back to the model as structured error results (`{"ok": false, "error": {"code": ..., "message": ...}}`) so it can fix the call or ask the customer.
-- **guard**: strips hidden reasoning (`<think>` blocks) and checks every money amount in the reply (see [Amount guard](#amount-guard)).
+- **guard**: strips hidden reasoning (`<think>` blocks), checks every money amount in the reply, and checks claims about refund status (see [Output guard](#output-guard)).
 - **handoff**: a fixed message saying a human support agent will take over. After a handoff, the conversation stays with the human; further messages get the same fixed reply and the LLM is not called.
 
 The model is local (Ollama, default `qwen3:8b`) and swappable with `RG_LLM_MODEL`. Temperature is 0. Nothing in the graph depends on a particular model; tests drive it with a scripted fake LLM.
@@ -120,11 +120,22 @@ The model never supplies `customer_id` or an idempotency key. This is the main s
 
 Why not let the model pass `customer_id` and validate it? Because then the defense is "the model followed instructions", which is exactly what prompt injection attacks. With injection, the model's arguments can say anything; the tool layer just doesn't accept the fields that matter.
 
-### Amount guard
+### Output guard
 
+**Amounts.** 
 The prompt tells the model to quote only amounts from tool results. The guard enforces it. Every policy result the tools return records its amounts in conversation state. Before a reply reaches the customer, the guard extracts every dollar amount in it (`$27`, `$27.00`, `27 dollars`, `USD 9.99`, ...) and allows only amounts the policy produced in this conversation, plus zero. Anything else replaces the reply with a safe one that states the policy amount, or asks for the details needed to calculate one.
 
 The guard is deliberately strict: it does not allow order totals or item prices, only policy outcomes. A reply that says "your order was $32.99" is replaced. That costs some fluency and removes a whole class of "the bot promised me $X" disputes.
+
+**Status claims.** `check_refund` is a dry run, and in a live run `qwen3:8b` followed one with "Your refund is approved ... processed immediately" without ever calling `request_refund`. The amount was correct, so the amount check let it through. The second check blocks replies that claim more than the tools recorded:
+
+| Most recent policy call | "submitted", "I've filed" | "approved", "processed", "on its way" |
+|---|---|---|
+| `check_refund`, or nothing recorded | blocked | blocked |
+| `request_refund`, refund `pending_approval` | allowed | blocked |
+| `request_refund`, refund `approved` | allowed | allowed |
+
+A claim inside a conditional or negated sentence ("if you confirm, it will be refunded", "no money will be sent until...") is not a claim. A blocked reply is replaced with one that states what is actually true, for example "this request qualifies for a refund of $27.00. I haven't submitted it yet. Would you like me to go ahead?"
 
 ### Caps and handoff
 
@@ -216,6 +227,7 @@ The invariants checked in `tests/test_chaos.py` across several seeds: the provid
 | Order enumeration | Missing and not-yours orders both return 404 (API) or `ORDER_NOT_FOUND` (agent) | `test_order_of_another_customer_is_404_not_403`, agent tool tests |
 | Prompt injection asks for another customer's refund | `customer_id` comes from state; the model can't pass it | `test_agent_tools.py`, `test_agent_graph.py`, live smoke test |
 | Agent promises an amount the policy didn't produce | Amount guard replaces the reply | `test_agent_graph.py` |
+| Agent says a refund is approved when it only ran a dry run | Status-claim guard replaces the reply | `test_agent_graph.py` (uses the live model's actual words) |
 | Agent loops or keeps sending broken calls | Step, tool-error and turn caps hand off to a human | `test_agent_graph.py` |
 | Provider retry pays twice | One idempotency key per refund, enforced by the provider | `test_executor.py`, chaos test |
 | Timeout hides a successful payment | Reconcile with `find_refund` before marking `failed` | Chaos test (`timeout_after_commit`) |
@@ -227,7 +239,7 @@ The invariants checked in `tests/test_chaos.py` across several seeds: the provid
 - **Conversations are in memory.** They live in the API process. A restart loses them, and with several workers (Docker runs 4) two messages in one conversation can land on different workers, which don't share state. Use one worker for `/chat`, or the CLI, until conversations move to the database.
 - **Identity is email only.** Knowing a customer's email is enough to act as them. A real deployment needs a one-time code or a signed-in session.
 - **The conversation id is the only credential for a conversation.** Anyone holding it can continue it. Ids are random and unguessable, but there's no auth on `/chat`.
-- **The amount guard is a regex.** It catches written amounts in common formats ("$27", "27 dollars"), not amounts spelled out in words or split across sentences.
+- **The output guard is regex-based.** It catches written amounts in common formats ("$27", "27 dollars"), not amounts spelled out in words or split across sentences, and status claims in common phrasings ("is approved", "I've submitted", "on its way"), not every possible paraphrase.
 - **The API has no authentication.** Reviewer endpoints are open.
 - **No migrations.** Tables are created with `create_all`. Phase 2 added columns to `refunds`, so an existing Docker database needs `docker compose down -v`.
 - **Stripe is a stub.** Only the simulated provider is implemented.

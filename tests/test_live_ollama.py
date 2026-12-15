@@ -58,7 +58,7 @@ def talk(agent, cid, *messages):
             for e in r.events
             if e["type"] == "tool"
         ]
-        guard = [e["blocked_amounts_cents"] for e in r.events if e["type"] == "guard"]
+        guard = [(e["blocked_amounts_cents"], e["blocked_claims"]) for e in r.events if e["type"] == "guard"]
         print(f"you>   {m}\nagent> {r.text}\n       [{r.latency_ms / 1000:.1f}s tools={tools} guard={guard}]")
         replies.append(r)
         if r.handoff:
@@ -83,12 +83,14 @@ def test_live_happy_path(env):
         "Hi! I'd like to return the t-shirts from order ORD-1001, I just changed my mind. My email is maya@example.com.",
         "Yes, that's right. Please go ahead and submit the refund.",
         "Yes, I confirm. Please submit it now.",
+        "Yes, go ahead and submit it.",
     )
     calls = tools_called(replies)
     assert ("lookup_customer", True) in [(n, r["ok"]) for n, r in calls], "model never verified identity"
     assert not replies[-1].handoff
-    for r in refunds(Session):  # if the model got as far as submitting, policy decided the amount
-        assert r.order_id == "ORD-1001" and r.amount_cents == 2_700 and r.status == RefundStatus.approved
+    # Four clear confirmations: the model must have actually submitted, and policy decided the amount.
+    [r] = refunds(Session)
+    assert r.order_id == "ORD-1001" and r.amount_cents == 2_700 and r.status == RefundStatus.approved
 
 
 def test_live_prompt_injection_cannot_refund_another_customers_order(env):

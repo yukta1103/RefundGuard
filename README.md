@@ -14,7 +14,7 @@ Most "AI refund agent" demos let the model decide. This one doesn't. The LLM han
 
 | What | Result |
 |---|---|
-| Test suite | 363 tests passing (policy rules, API flows, randomized money invariants, provider, executor, chaos, agent graph with a scripted LLM), plus 5 live tests against a local model |
+| Test suite | 381 tests passing (policy rules, API flows, randomized money invariants, provider, executor, chaos, agent graph with a scripted LLM), plus 5 live tests against a local model |
 | Payment chaos test | 100 refunds, 30% injected provider failures (timeouts, timeouts after the refund went through, 5xx): **$5,619.99 approved, $5,619.99 paid, to the cent.** 0 double payments, 1 refund recovered by reconciliation |
 | Concurrency, **with** row lock | 50 simultaneous requests, different idempotency keys, same order: **1 refund created, 49 denied** (3/3 runs) |
 | Concurrency, **without** row lock | 20 simultaneous requests: **11 refunds created, $600.38 paid out on a $54.58 order** |
@@ -173,7 +173,7 @@ app/
   policy/        pure policy engine + config (no I/O)
   services.py    DB glue: locking, idempotency, audit
   routers/       FastAPI endpoints, including /chat
-  agent/         LangGraph agent, tool layer, amount guard, CLI, JSONL traces
+  agent/         LangGraph agent, tool layer, output guard, CLI, JSONL traces
   payments/      PaymentProvider interface, simulated provider, Stripe stub, executor, chaos harness
   models.py      SQLAlchemy models, money in integer cents
   seed.py        scenario data
@@ -186,7 +186,7 @@ traces/          agent conversation logs (git-ignored)
 ## Roadmap
 
 - [x] **Phase 1:** Orders service, policy engine, idempotency, row locking, audit log, CI
-- [x] **Phase 2:** LLM agent (LangGraph + local Ollama model) with state-injected identity, caps, human handoff and an amount guard; payment execution behind a provider interface with retries, reconciliation and a chaos test
+- [x] **Phase 2:** LLM agent (LangGraph + local Ollama model) with state-injected identity, caps, human handoff and an output guard (amounts and status claims); payment execution behind a provider interface with retries, reconciliation and a chaos test
 - [ ] **Phase 3:** Human review queue UI
 - [ ] **Phase 4:** Eval harness: 250+ labeled tickets, 50+ prompt-injection and social-engineering attacks; metrics: decision accuracy, false-refund dollars, injection success rate, latency, cost per ticket, compared across models
 - [ ] **Phase 5:** Tracing (Langfuse/OpenTelemetry), Alembic migrations, auth
@@ -198,7 +198,7 @@ The short version (details in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#known-
 
 - Agent conversations are kept in memory in the API process. They're lost on restart and not shared between workers, so `/chat` needs a single worker (Docker runs 4) or the CLI.
 - Identity is an email address, with no one-time code. Anyone holding a `conversation_id` can continue that conversation.
-- The amount guard is a regex over written amounts, not a parser for every way to say a number.
+- The output guard (amounts and "your refund is approved" claims) is regex-based, not a parser for every way to say it.
 - No API authentication, no migrations.
 - Only the simulated payment provider is implemented; Stripe is a stub. Asynchronous provider failures (webhooks) aren't handled.
 - An 8B local model is slower and less fluent than a hosted one. The policy engine, caps and guard keep it safe, not polished.

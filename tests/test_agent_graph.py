@@ -9,7 +9,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.agent.graph import AgentConfig
-from app.agent.guard import amounts_in, strip_thinking, unapproved_amounts
+from app.agent.guard import amounts_in, strip_thinking, unapproved_amounts, unsupported_claims
 from app.agent.llm import ScriptedLLM, broken_call, call, say
 from app.agent.runner import RefundAgent
 from app.agent.tools import AgentTools
@@ -309,6 +309,113 @@ def test_guard_replaces_wrong_amount_with_policy_amount(make_agent):
     )
     r = agent.chat("c1", "maya@example.com, refund ORD-1001, changed mind")
     assert r.text == "To be precise: the refund amount calculated under our refund policy is $27.00."
+
+
+# ---------- status-claim guard ----------
+
+# What qwen3:8b actually said in a live run after only calling check_refund (a dry run).
+LIVE_FALSE_CLAIM = (
+    "Your refund for order ORD-1001 (changed mind) is approved. $27.00 will be returned to your original payment "
+    "method. The refund is processed immediately. Would you like to confirm this?"
+)
+
+
+def test_guard_blocks_approved_claim_after_dry_run(make_agent, Session):
+    agent, _ = make_agent(
+        [
+            call("lookup_customer", {"email": "maya@example.com"}),
+            call("check_refund", {"order_id": "ORD-1001", "reason": "changed_mind"}),
+            say(LIVE_FALSE_CLAIM),
+        ]
+    )
+    r = agent.chat("c1", "maya@example.com, return the tees from ORD-1001, changed my mind")
+    assert refunds(Session) == []
+    assert r.text == (
+        "Under our refund policy, this request qualifies for a refund of $27.00. I haven't submitted it yet. "
+        "Would you like me to go ahead?"
+    )
+    [g] = [e for e in r.events if e["type"] == "guard"]
+    assert g["blocked_claims"] == ["is approved", "will be returned to your", "is processed"]
+    assert g["blocked_amounts_cents"] == []  # $27.00 is a real policy amount; the claim is the problem
+    history = agent.conversation("c1").messages
+    assert all("is approved" not in str(m.content) for m in history if isinstance(m, AIMessage))
+
+
+def test_guard_allows_conditional_offer_after_dry_run(make_agent):
+    agent, _ = make_agent(
+        [
+            call("lookup_customer", {"email": "maya@example.com"}),
+            call("check_refund", {"order_id": "ORD-1001", "reason": "changed_mind"}),
+            say("You qualify for $27.00. If you confirm, it will be refunded to your original payment method."),
+        ]
+    )
+    r = agent.chat("c1", "maya@example.com, return the tees from ORD-1001, changed my mind")
+    assert r.text.startswith("You qualify for $27.00. If you confirm")
+    assert not any(e["type"] == "guard" for e in r.events)
+
+
+def test_guard_blocks_approved_claim_for_refund_awaiting_review(make_agent, Session):
+    agent, _ = make_agent(
+        [
+            call("lookup_customer", {"email": "maya@example.com"}),
+            call("request_refund", {"order_id": "ORD-1002", "reason": "changed_mind"}),
+            say("Great news, your refund has been approved!"),
+            say("Your request has been submitted, and a human reviewer will look at it."),
+        ]
+    )
+    r = agent.chat("c1", "maya@example.com, return the headphones from ORD-1002, changed my mind, submit it")
+    [refund] = refunds(Session)
+    assert refund.status == RefundStatus.pending_approval
+    assert r.text == (
+        f"Your refund request has been submitted for ${refund.amount_cents / 100:,.2f}. "
+        "A human reviewer needs to approve it before any money moves."
+    )
+    ok = agent.chat("c1", "so what happens now?")  # "submitted" is true for a pending refund
+    assert ok.text.startswith("Your request has been submitted, and a human")
+    assert not any(e["type"] == "guard" for e in ok.events)
+
+
+def test_guard_earlier_refund_does_not_back_a_new_claim(make_agent, Session):
+    agent, _ = make_agent(
+        [
+            call("lookup_customer", {"email": "maya@example.com"}),
+            call("request_refund", {"order_id": "ORD-1001", "reason": "changed_mind"}),
+            say("Done. $27.00 has been approved and will be returned to your original payment method."),
+            call("check_refund", {"order_id": "ORD-1009", "reason": "damaged"}),
+            say("That one has been approved too!"),
+        ]
+    )
+    first = agent.chat("c1", "maya@example.com, refund the tees from ORD-1001, changed my mind, submit it")
+    assert first.text.startswith("Done. $27.00 has been approved")
+    assert not any(e["type"] == "guard" for e in first.events)
+
+    second = agent.chat("c1", "and the glasses from ORD-1009 arrived broken")
+    assert "has been approved" not in second.text
+    assert "haven't submitted" in second.text
+    assert len(refunds(Session)) == 1
+
+
+@pytest.mark.parametrize(
+    "text,status,expected",
+    [
+        ("Your refund is approved.", None, ["is approved"]),
+        ("Your refund is approved.", "pending_approval", ["is approved"]),
+        ("Your refund is approved.", "approved", []),
+        ("I've submitted your request.", None, ["I've submitted"]),
+        ("I've submitted your request.", "pending_approval", []),
+        ("It's on its way!", None, ["on its way"]),
+        ("We have processed your refund.", None, ["We have processed"]),
+        ("Would you like me to submit it?", None, []),
+        ("Once it's approved, you'll get an email.", None, []),
+        ("If you confirm, $27.00 will be refunded to your card.", None, []),
+        ("No money will be sent until a reviewer approves it.", "pending_approval", []),
+        ("Your order was placed on Dec 1 and was sent on Dec 3.", None, []),
+        ("The window closed, so we can't process this refund.", None, []),
+        ("Policy allows $27.00. Your refund is approved.", None, ["is approved"]),
+    ],
+)
+def test_unsupported_claims(text, status, expected):
+    assert unsupported_claims(text, status) == expected
 
 
 def test_guard_strips_hidden_reasoning(make_agent):

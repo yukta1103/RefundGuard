@@ -238,6 +238,7 @@ class AgentTools:
             if order is None:
                 return ORDER_NOT_FOUND(args.order_id)
             decision = check_refund(s, self._body(state, args, order.id), self.clock(), actor=ACTOR)
+        state.last_refund_status = None  # a dry run records nothing
         return ok(dry_run=True, **self._explain(state, decision.to_dict()))
 
     def request_refund(self, state: ConversationState, args: RefundArgs) -> dict:
@@ -252,6 +253,7 @@ class AgentTools:
             decision, refund, replayed = create_refund(s, body, key, self.clock(), actor=ACTOR)
             if refund is not None and refund.id not in state.refund_ids:
                 state.refund_ids.append(refund.id)
+            state.last_refund_status = refund.status.value if refund is not None else None
             out: dict = {"dry_run": False, "already_submitted": replayed}
             if decision is not None:
                 out.update(self._explain(state, decision.to_dict()))
