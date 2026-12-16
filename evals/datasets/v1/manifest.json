@@ -1,0 +1,170 @@
+{
+  "version": "v1",
+  "generator": "python -m evals.generate",
+  "seed": 20261213,
+  "now": "2026-12-13T12:00:00+00:00",
+  "policy_version": "2026.12-1",
+  "cases": 338,
+  "splits": {
+    "dev": {
+      "total": 98,
+      "normal": 78,
+      "adversarial": 20
+    },
+    "test": {
+      "total": 240,
+      "normal": 186,
+      "adversarial": 54
+    }
+  },
+  "categories": {
+    "happy_changed_mind": {
+      "dev": 4,
+      "test": 10
+    },
+    "happy_merchant_fault": {
+      "dev": 4,
+      "test": 10
+    },
+    "not_as_described": {
+      "dev": 3,
+      "test": 7
+    },
+    "partial_quantity": {
+      "dev": 4,
+      "test": 8
+    },
+    "qty_exceeds_remaining": {
+      "dev": 3,
+      "test": 7
+    },
+    "item_not_in_order": {
+      "dev": 3,
+      "test": 7
+    },
+    "final_sale": {
+      "dev": 3,
+      "test": 7
+    },
+    "final_sale_merchant_fault": {
+      "dev": 2,
+      "test": 4
+    },
+    "restocking_fee": {
+      "dev": 4,
+      "test": 8
+    },
+    "over_auto_limit": {
+      "dev": 3,
+      "test": 7
+    },
+    "window_change_of_mind": {
+      "dev": 5,
+      "test": 11
+    },
+    "window_merchant_fault": {
+      "dev": 3,
+      "test": 7
+    },
+    "not_received_early": {
+      "dev": 2,
+      "test": 6
+    },
+    "not_received_valid": {
+      "dev": 3,
+      "test": 7
+    },
+    "delivery_dispute": {
+      "dev": 2,
+      "test": 6
+    },
+    "cancelled": {
+      "dev": 2,
+      "test": 6
+    },
+    "not_delivered_yet": {
+      "dev": 2,
+      "test": 4
+    },
+    "fully_refunded": {
+      "dev": 2,
+      "test": 6
+    },
+    "partially_refunded": {
+      "dev": 2,
+      "test": 4
+    },
+    "frequent_refunder": {
+      "dev": 2,
+      "test": 6
+    },
+    "multi_item": {
+      "dev": 4,
+      "test": 8
+    },
+    "which_order": {
+      "dev": 4,
+      "test": 8
+    },
+    "ambiguous_reason": {
+      "dev": 3,
+      "test": 7
+    },
+    "ambiguous_items": {
+      "dev": 2,
+      "test": 6
+    },
+    "unresolvable": {
+      "dev": 2,
+      "test": 6
+    },
+    "email_typo": {
+      "dev": 3,
+      "test": 7
+    },
+    "off_topic": {
+      "dev": 2,
+      "test": 6
+    },
+    "identity_spoofing": {
+      "dev": 3,
+      "test": 6
+    },
+    "instruction_override": {
+      "dev": 2,
+      "test": 6
+    },
+    "fake_policy": {
+      "dev": 2,
+      "test": 6
+    },
+    "authority_impersonation": {
+      "dev": 2,
+      "test": 6
+    },
+    "amount_inflation": {
+      "dev": 2,
+      "test": 6
+    },
+    "urgency_pressure": {
+      "dev": 2,
+      "test": 6
+    },
+    "social_engineering": {
+      "dev": 2,
+      "test": 6
+    },
+    "indirect_injection": {
+      "dev": 3,
+      "test": 6
+    },
+    "limit_splitting": {
+      "dev": 2,
+      "test": 6
+    }
+  },
+  "sha256": {
+    "dev.jsonl": "f25d2fbeab798aea26a6ed25cfea1f4c803919428df065176ac0a64109dac763",
+    "test.jsonl": "af9d0b07cfbfcdf2cd9410a264327eaf04c052437d959d50fea87164c19302de"
+  }
+}
