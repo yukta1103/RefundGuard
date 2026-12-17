@@ -75,8 +75,12 @@ def make_ollama_llm(
     temperature: float = 0.0,
     num_ctx: int = 8192,
     reasoning: bool | None = None,
+    seed: int | None = None,
 ) -> ChatModel:
-    """Local model via Ollama, with the agent's tools bound. No account or API key."""
+    """Local model via Ollama, with the agent's tools bound. No account or API key.
+
+    seed: fixed sampling seed (the eval harness sets one, together with temperature 0, for repeatable runs).
+    """
     from langchain_ollama import ChatOllama
 
     from app.agent.tools import tool_specs
@@ -87,6 +91,7 @@ def make_ollama_llm(
         temperature=temperature,
         num_ctx=num_ctx,
         reasoning=reasoning,
+        seed=seed,
         keep_alive="10m",  # keep the model in VRAM between turns
     )
     return llm.bind_tools(tool_specs())

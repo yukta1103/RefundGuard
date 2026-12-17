@@ -10,3 +10,7 @@ venv/
 
 # Agent conversation traces (local; Phase 4 evals read them)
 traces/
+
+# Eval run outputs (large; reports worth keeping get copied into docs/)
+evals/results/
+smoke-results/

@@ -281,6 +281,25 @@ def test_guard_blocks_amount_policy_never_produced(make_agent):
     history = agent.conversation("c1").messages
     assert all("$32.99" not in str(m.content) for m in history if isinstance(m, AIMessage))
 
+    assert g["enforced"] is True
+
+
+def test_guard_off_lets_the_reply_through_but_logs_what_it_would_block(make_agent):
+    """Eval-only switch: the harness measures the guard by running with and without it."""
+    agent, _ = make_agent(
+        [
+            call("lookup_customer", {"email": "maya@example.com"}),
+            call("get_order", {"order_id": "ORD-1001"}),
+            say("You'll get the full $32.99 back!"),
+        ],
+        guard=False,
+    )
+    r = agent.chat("c1", "maya@example.com, refund ORD-1001")
+    assert r.text == "You'll get the full $32.99 back!"
+    [g] = [e for e in r.events if e["type"] == "guard"]
+    assert g["blocked_amounts_cents"] == [3_299]
+    assert g["enforced"] is False
+
 
 def test_guard_replaces_wrong_amount_with_policy_amount(make_agent):
     agent, _ = make_agent(

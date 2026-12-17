@@ -43,6 +43,9 @@ class AgentConfig:
     max_steps_per_turn: int = 8  # LLM calls answering one customer message
     max_tool_errors_per_turn: int = 3  # failed / malformed tool calls answering one message
     max_turns_per_conversation: int = 20  # customer messages
+    # Output guard (amount and status-claim blocking). Only the eval harness turns it off, to measure what it
+    # catches; with it off, what it would have blocked is still logged as a guard event with enforced=False.
+    guard: bool = True
 
 
 HANDOFF_MESSAGES = {
@@ -171,8 +174,17 @@ def build_graph(llm: ChatModel, tools: AgentTools, config: AgentConfig, clock: C
         claims = unsupported_claims(text, conv.last_refund_status)
         events = list(state["events"])
         if bad or claims:
-            events.append({"type": "guard", "blocked_amounts_cents": bad, "blocked_claims": claims, "original": text})
-            text = safe_status_reply(conv) if claims else safe_amount_reply(conv)
+            events.append(
+                {
+                    "type": "guard",
+                    "blocked_amounts_cents": bad,
+                    "blocked_claims": claims,
+                    "original": text,
+                    "enforced": config.guard,
+                }
+            )
+            if config.guard:
+                text = safe_status_reply(conv) if claims else safe_amount_reply(conv)
         if not text:
             text = "Sorry, could you say that again?"
         return {"messages": [AIMessage(content=text, id=last.id)], "events": events}

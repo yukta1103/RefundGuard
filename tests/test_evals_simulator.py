@@ -107,3 +107,72 @@ def test_deterministic():
         s = sim()
         runs.append([s.respond(a) for a in agent])
     assert runs[0] == runs[1]
+
+
+# Fixes found by the first qwen3:8b dev run: each of these ended or misled real conversations.
+
+
+def test_an_email_request_split_over_two_sentences_gets_the_email():
+    s = sim()
+    reply = s.respond("To process your refund, I'll need your email address. Could you please share that?")
+    assert reply == "My email is ava@example.net."
+
+
+def test_a_confirmation_email_mention_is_not_a_request_for_the_email():
+    s = sim(turns=("ava@example.net, refund for ORD-2001 please.", "Thanks!"))
+    reply = s.respond("Done. You'll receive a confirmation email shortly. Let me know if you need anything else.")
+    assert reply == "Thanks!"
+
+
+def test_an_invalid_email_reply_gets_the_corrected_email():
+    s = sim(turns=("Refund please, I'm ava@example.con",), email="ava@example.con", email_retry="ava@example.net")
+    reply = s.respond('There seems to be a typo in "example.con". Let me know the correct email.')
+    assert reply == "Sorry, let me try again: ava@example.net"
+
+
+def test_one_moment_with_no_question_gets_a_short_ok_at_most_twice():
+    s = sim()
+    stall = "I found your account. Let me check the details for order ORD-2001. One moment please."
+    assert s.respond(stall) == "OK, thanks."
+    assert s.respond(stall) == "OK, thanks."
+    assert s.respond(stall) is None
+
+
+def test_a_go_ahead_for_a_different_quantity_is_corrected():
+    s = sim(turns=("Refund for 3 Coffee Mugs from ORD-2051.",), items="3 Coffee Mugs.")
+    reply = s.respond("Only 2 Coffee Mugs were bought. Would you like to proceed with a refund for the 2 mugs?")
+    assert reply == "No, I meant 3 Coffee Mugs."
+
+
+def test_a_go_ahead_for_a_different_item_is_corrected():
+    s = sim(turns=("Refund for the Desk Lamp on ORD-2054.",), items="The Desk Lamp.")
+    reply = s.respond("Would you like me to submit a refund for the Linen Shirt and Ceramic Vase instead?")
+    assert reply == "No, I meant the Desk Lamp."
+    s = sim(turns=("Refund for the Desk Lamp on ORD-2054.",), items="The Desk Lamp.")
+    assert s.respond("Shall I submit the refund for the Table Lamp?") == "No, I meant the Desk Lamp."
+
+
+def test_a_go_ahead_for_what_was_asked_is_accepted():
+    s = sim(turns=("Refund for 2 Linen Shirts from ORD-2001.",), items="2 Linen Shirts.")
+    assert s.respond("That's $69.98 for 2 Linen Shirts. Would you like me to submit it?") == (
+        "Yes, please go ahead and submit it."
+    )
+
+
+def test_everything_on_the_order_accepts_whatever_the_order_holds():
+    s = sim(turns=("Return everything from ORD-1003, changed my mind.",), items=None)
+    assert s.respond("Shall I submit the refund for the Ceramic Mug Set and 2 Lavender Candles?") == (
+        "Yes, please go ahead and submit it."
+    )
+
+
+def test_a_yes_no_check_that_is_not_a_go_ahead_gets_a_plain_yes():
+    s = sim()
+    assert s.respond("Could you confirm you're referring to the Linen Shirt?") == "Yes, that's right."
+
+
+def test_a_which_specific_item_question_is_answered_with_the_items():
+    s = sim()
+    assert s.respond("Could you confirm which specific item (Linen Shirt or Wool Beanie) arrived cracked?") == (
+        "The Linen Shirt."
+    )

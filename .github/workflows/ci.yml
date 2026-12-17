@@ -15,6 +15,9 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       - run: pytest -q
+      # Eval harness smoke run: 15 cases through runner, simulator, metrics and report, with the scripted fake model.
+      - run: python -m evals.generate --check
+      - run: python -m evals.run --model fake --smoke --out smoke-results
 
   # Real Postgres + 4 workers: proves no double refunds under concurrency.
   concurrency:
